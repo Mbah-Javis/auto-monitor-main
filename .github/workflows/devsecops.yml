@@ -1,0 +1,125 @@
+
+name: Auto Monitor - DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  test:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Test Java Backend
+        working-directory: backend
+        run: mvn -q verify
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test Python Agent
+        working-directory: agent
+        run: |
+          pip install -r requirements.txt
+          pip install pytest ruff
+          python -m compileall app
+          pytest -q
+          ruff check app tests
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Test WebSocket Gateway
+        working-directory: ws-gateway
+        run: |
+          npm install
+          npm run build
+          npx vitest run
+
+      - name: Test Frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+  sast:
+    name: SAST - Semgrep
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Semgrep
+        run: pip install semgrep
+
+      - name: Scan Source Code
+        run: |
+          semgrep scan \
+            --config auto \
+            --json \
+            --output semgrep-report.json \
+            .
+
+      - name: Upload SAST Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-report
+          path: semgrep-report.json
+          if-no-files-found: ignore
+
+  sca:
+    name: SCA - Trivy
+    runs-on: ubuntu-latest
+    needs: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan Dependencies
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: trivy-report.json
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+
+      - name: Upload SCA Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report
+          path: trivy-report.json
+          if-no-files-found: ignore
+
+  security-gate:
+    name: Security Gate
+    runs-on: ubuntu-latest
+    needs: [sast, sca]
+    steps:
+      - name: Security checks passed
+        run: echo "All required security jobs passed."
