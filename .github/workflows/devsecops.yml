@@ -11,6 +11,8 @@ permissions:
   contents: read
   packages: write
   security-events: write
+  id-token: write
+  attestations: write
 
 env:
   REGISTRY: ghcr.io
@@ -333,15 +335,41 @@ jobs:
             "${IMAGE}@${DIGEST}"
 
           echo "Signature verification successful for $IMAGE"
+      
+      - name: Generate SLSA build provenance
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE_PREFIX }}/auto-monitor-${{ matrix.service }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
 
-      - name: Upload SBOM and digest evidence
+      - name: Verify SLSA provenance
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/auto-monitor-${{ matrix.service }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p security/provenance
+
+          gh attestation verify \
+            "oci://${IMAGE}@${DIGEST}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/devsecops.yml" \
+            --source-digest "$GITHUB_SHA" \
+            --format json \
+            > "security/provenance/${{ matrix.service }}-provenance-verification.json"
+
+          echo "SLSA provenance verified for ${IMAGE}@${DIGEST}"
+      
+      - name: Upload SBOM and provenance evidence
         uses: actions/upload-artifact@v4
         with:
-          name: sbom-${{ matrix.service }}
-          path: security/sbom/
+          name: supply-chain-${{ matrix.service }}
+          path: security/
           if-no-files-found: error
           retention-days: 30
-  
+
   update-gitops:
     name: Update GitOps Staging Images
     runs-on: ubuntu-latest
