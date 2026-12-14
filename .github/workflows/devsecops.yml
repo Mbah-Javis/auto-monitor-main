@@ -105,10 +105,37 @@ jobs:
 
       - name: Scan Kubernetes manifests
         run: |
+          mkdir -p security/reports
+
+          set +e
           checkov -d gitops/apps/auto-monitor/base \
             --framework kubernetes \
             --output json \
-            --output-file-path security/reports/checkov
+            > security/reports/checkov-results.json
+
+          CHECKOV_EXIT=$?
+          echo "Checkov exit code: $CHECKOV_EXIT"
+
+          python - <<'PY'
+          import json
+
+          with open("security/reports/checkov-results.json") as f:
+              report = json.load(f)
+
+          results = report.get("results", {})
+          failed = results.get("failed_checks", [])
+
+          print(f"\nTotal failed checks: {len(failed)}\n")
+
+          for check in failed:
+              print(
+                  f"{check.get('check_id')} | "
+                  f"{check.get('check_name')} | "
+                  f"{check.get('file_path')}"
+              )
+          PY
+
+          exit $CHECKOV_EXIT
 
       - name: Upload Checkov report
         if: always()
