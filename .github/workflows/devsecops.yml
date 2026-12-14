@@ -129,9 +129,16 @@ jobs:
 
           python - <<'PY'
           import json
+          import sys
 
-          with open("security/reports/checkov-results.json") as f:
-              report = json.load(f)
+          report_path = "security/reports/checkov-results.json"
+
+          try:
+              with open(report_path, encoding="utf-8") as report_file:
+                  report = json.load(report_file)
+          except (OSError, json.JSONDecodeError) as error:
+              print(f"Could not read Checkov JSON report: {error}")
+              sys.exit(1)
 
           results = report.get("results", {})
           failed = results.get("failed_checks", [])
@@ -141,11 +148,13 @@ jobs:
           print(f"Failed checks: {len(failed)}")
 
           for check in failed:
-              print(
-                  f"{check.get('check_id')} | "
-                  f"{check.get('check_name')} | "
-                  f"{check.get('file_path')}"
-              )
+              print("-" * 70)
+              print(f"Check: {check.get('check_id', 'Unknown')}")
+              print(f"Description: {check.get('check_name', 'Not provided')}")
+              print(f"Resource: {check.get('resource', 'Not provided')}")
+              print(f"File: {check.get('file_path', 'Not provided')}")
+              print(f"Lines: {check.get('file_line_range', 'Not provided')}")
+              print(f"Guideline: {check.get('guideline', 'Not provided')}")
           PY
 
           exit $CHECKOV_EXIT
