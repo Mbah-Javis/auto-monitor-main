@@ -125,28 +125,6 @@ jobs:
             --output-file-path security/reports/checkov-results.json \
             || true
 
-      - name: Display Checkov summary
-        if: always()
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path("security/reports/checkov-results.json")
-
-          if not path.exists():
-              print("Checkov report was not generated.")
-              exit(0)
-
-          report = json.loads(path.read_text())
-          results = report.get("results", {})
-
-          print("Checkov Security Scan Summary")
-          print(f"Passed: {len(results.get('passed_checks', []))}")
-          print(f"Failed: {len(results.get('failed_checks', []))}")
-          print("Full report is available in the workflow artifacts.")
-          PY
-
       - name: Upload Checkov report
         if: always()
         uses: actions/upload-artifact@v4
