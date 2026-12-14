@@ -242,10 +242,11 @@ jobs:
         run: echo "SAST and SCA checks passed. Image publication is permitted."
 
   build-and-push:
-    name: Build and Push Docker Images
+    name: Build, SBOM and Sign Images
     runs-on: ubuntu-latest
     needs: [test, security-gate]
     if: github.event_name != 'pull_request'
+
     strategy:
       fail-fast: true
       matrix:
@@ -273,7 +274,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install Syft
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.7.0
+
       - name: Build and Push ${{ matrix.service }}
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
@@ -284,6 +294,53 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+      - name: Generate SPDX SBOM
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/auto-monitor-${{ matrix.service }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p security/sbom
+
+          syft "${IMAGE}@${DIGEST}" \
+            -o spdx-json="security/sbom/${{ matrix.service }}-sbom.spdx.json"
+
+          echo "${IMAGE}@${DIGEST}" > security/sbom/${{ matrix.service }}-image-digest.txt
+
+          echo "SBOM generated successfully:"
+          ls -lh security/sbom/
+
+      - name: Sign image with Cosign
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/auto-monitor-${{ matrix.service }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          printf '%s' "$COSIGN_PRIVATE_KEY" > cosign.key
+          chmod 600 cosign.key
+
+          cosign sign --yes --key cosign.key "${IMAGE}@${DIGEST}"
+
+          rm -f cosign.key
+
+      - name: Verify image signature
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/auto-monitor-${{ matrix.service }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign verify \
+            --key security/cosign/cosign.pub \
+            "${IMAGE}@${DIGEST}"
+
+          echo "Signature verification successful for $IMAGE"
+
+      - name: Upload SBOM and digest evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.service }}
+          path: security/sbom/
+          if-no-files-found: error
+          retention-days: 30
   
   update-gitops:
     name: Update GitOps Staging Images
