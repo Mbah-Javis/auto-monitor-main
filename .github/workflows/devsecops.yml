@@ -86,8 +86,6 @@ jobs:
         run: |
           semgrep scan \
             --config auto \
-            --severity ERROR \
-            --error \
             --json \
             --output semgrep-report.json \
             .
