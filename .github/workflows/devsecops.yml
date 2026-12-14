@@ -189,6 +189,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+  
   update-gitops:
     name: Update GitOps Staging Images
     runs-on: ubuntu-latest
@@ -208,56 +209,75 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Update staging image tags
+      - name: Install YAML dependency
+        run: pip install pyyaml
+
+      - name: Find staging configuration and update images
         working-directory: gitops
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          pip install pyyaml
+          echo "GitOps repository structure:"
+          find . -type f | sort
 
           python - <<'PY'
           import os
           import yaml
           from pathlib import Path
 
-          path = Path("overlays/staging/kustomization.yaml")
-          if not path.exists():
-              raise SystemExit(f"Missing {path}. Check your GitOps folder structure.")
+          # Find all Kustomize configuration files.
+          candidates = list(Path(".").rglob("kustomization.yaml"))
+          candidates += list(Path(".").rglob("Kustomization"))
+
+          # Identify the staging overlay.
+          staging_files = [
+              p for p in candidates
+              if "staging" in [part.lower() for part in p.parts]
+          ]
+
+          if len(staging_files) != 1:
+              print("Found Kustomize files:")
+              for p in candidates:
+                  print(f" - {p}")
+              raise SystemExit(
+                  "Could not uniquely identify the staging Kustomize file."
+              )
+
+          path = staging_files[0]
+          print(f"Updating: {path}")
 
           data = yaml.safe_load(path.read_text()) or {}
           images = data.setdefault("images", [])
 
-          services = ["backend", "agent", "ws-gateway", "frontend"]
           prefix = "ghcr.io/mbah-javis"
           tag = os.environ["IMAGE_TAG"]
 
-          for service in services:
-              image_name = f"{prefix}/auto-monitor-{service}"
+          for service in ["backend", "agent", "ws-gateway", "frontend"]:
+              name = f"{prefix}/auto-monitor-{service}"
+
               entry = next(
-                  (item for item in images if item.get("name") == image_name),
+                  (item for item in images if item.get("name") == name),
                   None
               )
+
               if entry is None:
-                  entry = {"name": image_name}
+                  entry = {"name": name}
                   images.append(entry)
 
-              entry["newName"] = image_name
+              entry["newName"] = name
               entry["newTag"] = tag
 
           path.write_text(yaml.safe_dump(data, sort_keys=False))
-          print(f"Updated staging images to {tag}")
+          print(f"Successfully updated all images to {tag}")
           PY
 
       - name: Commit and push GitOps update
         working-directory: gitops
+        env:
+          IMAGE_TAG: ${{ github.sha }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add overlays/staging/kustomization.yaml
-
-          if git diff --cached --quiet; then
-            echo "No GitOps changes to commit."
-          else
-            git commit -m "deploy: update staging images to ${GITHUB_SHA}"
-            git push
-          fi
+          git add .
+          git commit -m "deploy: update staging images to ${IMAGE_TAG}" || echo "No changes to commit"
+          git push
