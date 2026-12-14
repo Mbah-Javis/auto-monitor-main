@@ -88,6 +88,7 @@ jobs:
             ansible/playbooks/validate-deployment.yml \
             --syntax-check
 
+  
   iac-security:
     name: IaC Security - Checkov
     runs-on: ubuntu-latest
@@ -99,22 +100,32 @@ jobs:
         with:
           repository: Mbah-Javis/auto-monitor-gitops
           path: gitops
+          token: ${{ secrets.GITOPS_TOKEN }}
 
       - name: Install Checkov
         run: pip install checkov
 
-      - name: Scan Kubernetes manifests
+      - name: Install Kustomize
+        uses: imranismail/setup-kustomize@v2
+
+      - name: Build staging manifests
         run: |
           mkdir -p security/reports
+          kustomize build gitops/apps/auto-monitor/overlays/staging \
+            > security/reports/staging-rendered.yaml
 
+          test -s security/reports/staging-rendered.yaml
+
+      - name: Scan Kubernetes manifests
+        run: |
           set +e
-          checkov -d gitops/apps/auto-monitor/base \
+
+          checkov -f security/reports/staging-rendered.yaml \
             --framework kubernetes \
             --output json \
             > security/reports/checkov-results.json
 
           CHECKOV_EXIT=$?
-          echo "Checkov exit code: $CHECKOV_EXIT"
 
           python - <<'PY'
           import json
@@ -124,8 +135,10 @@ jobs:
 
           results = report.get("results", {})
           failed = results.get("failed_checks", [])
+          passed = results.get("passed_checks", [])
 
-          print(f"\nTotal failed checks: {len(failed)}\n")
+          print(f"Passed checks: {len(passed)}")
+          print(f"Failed checks: {len(failed)}")
 
           for check in failed:
               print(
