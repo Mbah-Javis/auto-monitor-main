@@ -1,0 +1,23 @@
+---
+- name: Validate Auto Monitor deployment environment
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Check Docker availability
+      ansible.builtin.command: docker --version
+      changed_when: false
+
+    - name: Check Kubernetes connectivity
+      ansible.builtin.command: kubectl cluster-info
+      changed_when: false
+
+    - name: Confirm Kubernetes context
+      ansible.builtin.command: kubectl config current-context
+      register: kube_context
+      changed_when: false
+
+    - name: Display Kubernetes context
+      ansible.builtin.debug:
+        msg: "Using Kubernetes context: {{ kube_context.stdout }}"
